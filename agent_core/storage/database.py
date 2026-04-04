@@ -88,7 +88,10 @@ class Database:
                 recent_failures      TEXT NOT NULL,
                 confidence_level     REAL NOT NULL,
                 current_focus        TEXT,
-                notes                TEXT NOT NULL
+                notes                TEXT NOT NULL,
+                interaction_history  TEXT NOT NULL DEFAULT '{}',
+                category_scores      TEXT NOT NULL DEFAULT '{}',
+                detected_gaps        TEXT NOT NULL DEFAULT '[]'
             );
 
             CREATE TABLE IF NOT EXISTS personality_profiles (
@@ -127,6 +130,22 @@ class Database:
                 final_output        TEXT NOT NULL
             );
             """)
+        # Migrate existing databases that pre-date the self-awareness columns
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after initial schema without breaking existing data."""
+        migrations = [
+            ("self_model_snapshots", "interaction_history", "TEXT NOT NULL DEFAULT '{}'"),
+            ("self_model_snapshots", "category_scores",     "TEXT NOT NULL DEFAULT '{}'"),
+            ("self_model_snapshots", "detected_gaps",       "TEXT NOT NULL DEFAULT '[]'"),
+        ]
+        with self._conn() as conn:
+            for table, column, col_def in migrations:
+                try:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+                except Exception:
+                    pass  # column already exists
 
     # ------------------------------------------------------------------
     # Identity
@@ -246,8 +265,9 @@ class Database:
                     (saved_at, active_goals, active_commitments,
                      known_capabilities, known_limitations,
                      recent_successes, recent_failures,
-                     confidence_level, current_focus, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     confidence_level, current_focus, notes,
+                     interaction_history, category_scores, detected_gaps)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     _dt_str(datetime.utcnow()),
@@ -260,6 +280,9 @@ class Database:
                     model.confidence_level,
                     model.current_focus,
                     model.notes,
+                    json.dumps(model.interaction_history),
+                    json.dumps(model.category_scores),
+                    json.dumps(model.detected_gaps),
                 ),
             )
 
@@ -280,6 +303,9 @@ class Database:
             confidence_level=row["confidence_level"],
             current_focus=row["current_focus"],
             notes=row["notes"],
+            interaction_history=json.loads(row["interaction_history"] or "{}"),
+            category_scores=json.loads(row["category_scores"] or "{}"),
+            detected_gaps=json.loads(row["detected_gaps"] or "[]"),
         )
 
     # ------------------------------------------------------------------

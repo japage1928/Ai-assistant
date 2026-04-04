@@ -133,16 +133,28 @@ def _build_response(
         goal = self_model.active_goals[0] if self_model.active_goals else "respond helpfully"
         conf = self_model.confidence_level
         successes = len(self_model.recent_successes)
+        # Pull self-awareness summary from stored interaction history
+        awareness = ""
+        if self_model.interaction_history:
+            dominant = max(
+                self_model.interaction_history,
+                key=lambda k: self_model.interaction_history[k],
+            )
+            total = sum(self_model.interaction_history.values())
+            awareness = (
+                f" Across {total} tracked interactions, "
+                f"'{dominant}' has been my most common input type."
+            )
         response = (
             f"Based on my stored self-model: my current goal is '{goal}', "
             f"my focus is '{focus}', "
             f"and my confidence level is {conf:.0%}. "
-            f"I have {successes} recent success(es) logged."
+            f"I have {successes} recent success(es) logged.{awareness}"
             f"{mem_note}"
         )
         reasoning = (
-            "Introspection request; read active_goals, current_focus, confidence_level "
-            "from SelfModel snapshot. No invented experience claims."
+            "Introspection request; read active_goals, current_focus, confidence_level, "
+            "interaction_history from SelfModel snapshot. No invented experience claims."
         )
 
     elif category == "correction":
@@ -208,6 +220,7 @@ class Planner:
         personality_mod: PersonalityModule,
         motivation_mod: MotivationModule,
         reporter: ReportingModule,
+        proactive=None,  # Optional[ProactiveEngine] — avoids circular import
     ):
         self.identity_mod = identity_mod
         self.memory_mod = memory_mod
@@ -215,11 +228,17 @@ class Planner:
         self.personality_mod = personality_mod
         self.motivation_mod = motivation_mod
         self.reporter = reporter
+        self.proactive = proactive
+
+        # In-session state for proactive features
+        self._turn_count: int = 0
+        self._recent_inputs: List[str] = []
 
     def process(self, user_input: str) -> str:
         """
         Full planning loop: classify → goal → memory → scaffold →
-        tone → safety-check → log → update self-model → (optional) memory.
+        tone → safety-check → log → update self-model → self-assessment →
+        (optional) memory → proactive post-response hooks.
         Returns the final response string.
         """
         # 1. Load current state
@@ -283,6 +302,17 @@ class Planner:
                 f"Safety check triggered on input: {user_input[:40]}"
             )
 
+        # 9b. Self-assessment: score this interaction and record to self-model
+        #     Score based on: base confidence + memory hit bonus + category clarity
+        self_score = confidence
+        if relevant_memories:
+            self_score = min(1.0, self_score + 0.05)  # memory was useful
+        if category != "general":
+            self_score = min(1.0, self_score + 0.05)  # clear category match
+        if not is_safe:
+            self_score = max(0.0, self_score - 0.2)   # safety override penalty
+        self.self_model_mod.record_interaction(category, self_score)
+
         # 10. Store memory if meaningful
         if category in ("correction", "introspection"):
             self.memory_mod.store_if_meaningful(
@@ -295,5 +325,19 @@ class Planner:
                 outcome="logged",
                 self_assessment=reasoning[:100],
             )
+
+        # 11. Proactive post-response hooks (appended to response if triggered)
+        self._turn_count += 1
+        self._recent_inputs.append(user_input)
+
+        if self.proactive:
+            # Nudge takes priority over follow-up (avoid double-appending)
+            nudge = self.proactive.nudge_if_stuck(self._recent_inputs)
+            if nudge:
+                response_text = f"{response_text}\n\n[Skippy notices: {nudge}]"
+            else:
+                suggestion = self.proactive.follow_up_suggestion(category, self._turn_count)
+                if suggestion:
+                    response_text = f"{response_text}\n\n[{suggestion}]"
 
         return response_text

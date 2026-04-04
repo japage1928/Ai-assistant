@@ -26,6 +26,7 @@ from agent_core.personality.personality_module import PersonalityModule
 from agent_core.motivation.motivation_module import MotivationModule
 from agent_core.reporting.reporting_module import ReportingModule
 from agent_core.planning.planner import Planner
+from agent_core.proactive.proactive_engine import ProactiveEngine
 
 DB_PATH = "agent_state.db"
 
@@ -72,6 +73,12 @@ def bootstrap(db_path: str = DB_PATH):
 
     reporter = ReportingModule(db)
 
+    proactive = ProactiveEngine(
+        memory_mod=memory_mod,
+        self_model_mod=self_model_mod,
+        reporter=reporter,
+    )
+
     planner = Planner(
         identity_mod=identity_mod,
         memory_mod=memory_mod,
@@ -79,9 +86,10 @@ def bootstrap(db_path: str = DB_PATH):
         personality_mod=personality_mod,
         motivation_mod=motivation_mod,
         reporter=reporter,
+        proactive=proactive,
     )
 
-    return db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner
+    return db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner, proactive
 
 
 # ---------------------------------------------------------------------------
@@ -89,7 +97,7 @@ def bootstrap(db_path: str = DB_PATH):
 # ---------------------------------------------------------------------------
 
 def cmd_run(args):
-    db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner = bootstrap()
+    db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner, proactive = bootstrap()
     identity = identity_mod.get()
 
     if args.input:
@@ -101,6 +109,11 @@ def cmd_run(args):
     # Interactive loop
     print(bold(f"\n=== {identity.name} v{identity.version} ==="))
     print(dim("Type your message. Enter 'quit' or 'exit' to stop.\n"))
+
+    # Proactive session opener — fires if prior sessions exist
+    opener = proactive.session_opener()
+    if opener:
+        print(f"{bold(identity.name)}: {green(opener)}\n")
 
     while True:
         try:
@@ -131,7 +144,10 @@ def cmd_show_self_model(args):
     db, identity_mod, memory_mod, self_model_mod, *_ = bootstrap()
     model = self_model_mod.get()
     reporter = ReportingModule(db)
-    print("\n" + reporter.describe_self_model(model) + "\n")
+    # Include self-awareness summary
+    base = reporter.describe_self_model(model)
+    awareness = self_model_mod.awareness_summary()
+    print(f"\n{base}\n\nSelf-Awareness Summary:\n  {awareness}\n")
 
 
 def cmd_show_personality(args):
@@ -142,9 +158,16 @@ def cmd_show_personality(args):
 
 
 def cmd_show_motivations(args):
-    db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner = bootstrap()
+    db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner, proactive = bootstrap()
     motivation = motivation_mod.get()
     print("\n" + reporter.describe_motivations(motivation) + "\n")
+
+
+def cmd_check_in(args):
+    db, identity_mod, memory_mod, self_model_mod, personality_mod, motivation_mod, reporter, planner, proactive = bootstrap()
+    identity = identity_mod.get()
+    print(f"\n{bold(identity.name)} says:\n")
+    print(green(proactive.check_in_report()))
 
 
 def cmd_list_memories(args):
@@ -231,6 +254,10 @@ def build_parser() -> argparse.ArgumentParser:
     rr_p = subparsers.add_parser("show-recent-reports", help="Show recent interaction reports")
     rr_p.add_argument("--limit", "-n", type=int, default=10, help="Max reports to show")
     rr_p.set_defaults(func=cmd_show_recent_reports)
+
+    # check-in
+    p = subparsers.add_parser("check-in", help="Skippy proactively reports its current state")
+    p.set_defaults(func=cmd_check_in)
 
     # reset-demo-state
     p = subparsers.add_parser("reset-demo-state", help="Erase all persisted state (demo/test only)")

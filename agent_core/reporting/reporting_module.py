@@ -74,6 +74,32 @@ class ReportingModule:
         def fmt(lst: List[str]) -> str:
             return ("\n  - ".join(lst)) if lst else "(none recorded)"
 
+        # Interaction history summary
+        if model.interaction_history:
+            total = sum(model.interaction_history.values())
+            hist_lines = ", ".join(
+                f"{cat}={count}"
+                for cat, count in sorted(
+                    model.interaction_history.items(), key=lambda x: x[1], reverse=True
+                )
+            )
+            history_str = f"{hist_lines} (total={total})"
+        else:
+            history_str = "(none yet)"
+
+        # Category scores
+        if model.category_scores:
+            score_lines = ", ".join(
+                f"{cat}={score:.2f}"
+                for cat, score in sorted(
+                    model.category_scores.items(), key=lambda x: x[1], reverse=True
+                )
+            )
+        else:
+            score_lines = "(none yet)"
+
+        gaps = "\n  - ".join(model.detected_gaps) if model.detected_gaps else "(none detected)"
+
         return (
             f"Self-Model Snapshot\n"
             f"  confidence_level : {model.confidence_level:.2f}\n"
@@ -82,6 +108,9 @@ class ReportingModule:
             f"Active commitments:\n  - {fmt(model.active_commitments)}\n\n"
             f"Recent successes:\n  - {fmt(model.recent_successes)}\n\n"
             f"Recent failures:\n  - {fmt(model.recent_failures)}\n\n"
+            f"Interaction history: {history_str}\n\n"
+            f"Category self-scores: {score_lines}\n\n"
+            f"Detected capability gaps:\n  - {gaps}\n\n"
             f"Notes: {model.notes or 'none'}"
         )
 

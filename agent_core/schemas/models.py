@@ -4,7 +4,7 @@ All introspective state is stored and retrieved from these structures.
 """
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 import uuid
 
@@ -62,6 +62,12 @@ class SelfModel(BaseModel):
     confidence_level: float = 0.7  # 0.0 – 1.0
     current_focus: Optional[str] = None
     notes: str = ""
+    # Self-awareness: tracks how many interactions of each category have occurred
+    interaction_history: Dict[str, int] = Field(default_factory=dict)
+    # Self-awareness: cumulative self-assessment scores (0.0–1.0) per category
+    category_scores: Dict[str, float] = Field(default_factory=dict)
+    # Capability gaps detected from repeated general-fallback interactions
+    detected_gaps: List[str] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

@@ -3,20 +3,29 @@ Self-model module — maintains a snapshot of the agent's current operational st
 
 The self-model is updated after each interaction and stored as a snapshot.
 Introspective reports must only reference values in this model — no invented states.
+
+Self-awareness additions (grounded in measurable data only):
+- interaction_history: counts by input category (what the agent has actually handled)
+- category_scores: running average self-assessment score per category
+- detected_gaps: categories where the agent repeatedly falls back to generic responses
 """
 
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from agent_core.schemas.models import IdentityProfile, SelfModel
 from agent_core.storage.database import Database
 
-_MAX_RECENT = 5  # how many successes/failures to retain in the rolling window
+_MAX_RECENT = 5          # rolling window for successes/failures
+_GAP_THRESHOLD = 3       # how many consecutive general-fallbacks trigger a gap note
+_MAX_GAPS = 10           # cap on stored gap entries
 
 
 class SelfModelModule:
     def __init__(self, db: Database):
         self.db = db
         self._current: Optional[SelfModel] = None
+        # In-session general-fallback counter (not persisted; resets on restart)
+        self._consecutive_general: int = 0
 
     def load_or_init(self, identity: IdentityProfile) -> SelfModel:
         """
@@ -38,6 +47,9 @@ class SelfModelModule:
             confidence_level=0.7,
             current_focus=None,
             notes="Initialised from identity profile.",
+            interaction_history={},
+            category_scores={},
+            detected_gaps=[],
         )
         self.db.save_self_model(model)
         self._current = model
@@ -55,7 +67,6 @@ class SelfModelModule:
         """Append a success note and persist a new snapshot."""
         model = self.get()
         model.recent_successes = (model.recent_successes + [description])[-_MAX_RECENT:]
-        # Small confidence bump, capped at 0.95
         model.confidence_level = min(0.95, model.confidence_level + 0.02)
         self._save(model)
 
@@ -75,6 +86,87 @@ class SelfModelModule:
         model = self.get()
         model.active_goals = goals
         self._save(model)
+
+    # ------------------------------------------------------------------
+    # Self-awareness methods
+    # ------------------------------------------------------------------
+
+    def record_interaction(self, category: str, self_score: float) -> None:
+        """
+        Track that an interaction of a given category occurred, and record
+        a self-assessment score for it (0.0–1.0).
+
+        self_score is computed by the planner based on: confidence, memory
+        relevance, and whether the category was clearly matched.
+        """
+        model = self.get()
+
+        # Update interaction count
+        model.interaction_history[category] = (
+            model.interaction_history.get(category, 0) + 1
+        )
+
+        # Update rolling average score for this category
+        prev_avg = model.category_scores.get(category, self_score)
+        count = model.interaction_history[category]
+        # Incremental mean: new_avg = prev_avg + (score - prev_avg) / count
+        model.category_scores[category] = prev_avg + (self_score - prev_avg) / count
+
+        # Track consecutive general-fallbacks for capability gap detection
+        if category == "general":
+            self._consecutive_general += 1
+            if self._consecutive_general >= _GAP_THRESHOLD:
+                gap_note = (
+                    f"Repeated general-fallback: {self._consecutive_general} "
+                    f"consecutive unclassified inputs"
+                )
+                if gap_note not in model.detected_gaps:
+                    model.detected_gaps = (model.detected_gaps + [gap_note])[-_MAX_GAPS:]
+        else:
+            self._consecutive_general = 0
+
+        self._save(model)
+
+    def dominant_category(self) -> Optional[str]:
+        """Return the most frequently handled input category, or None if no history."""
+        model = self.get()
+        if not model.interaction_history:
+            return None
+        return max(model.interaction_history, key=lambda k: model.interaction_history[k])
+
+    def weakest_category(self) -> Optional[str]:
+        """Return the category with the lowest average self-assessment score."""
+        model = self.get()
+        if not model.category_scores:
+            return None
+        return min(model.category_scores, key=lambda k: model.category_scores[k])
+
+    def total_interactions(self) -> int:
+        model = self.get()
+        return sum(model.interaction_history.values())
+
+    def awareness_summary(self) -> str:
+        """
+        Return a grounded self-awareness summary derived from stored state only.
+        Used for enhanced introspection responses.
+        """
+        model = self.get()
+        total = self.total_interactions()
+        dominant = self.dominant_category()
+        weakest = self.weakest_category()
+        gaps = model.detected_gaps
+
+        lines = [f"Total interactions tracked: {total}"]
+        if dominant:
+            count = model.interaction_history[dominant]
+            lines.append(f"Most common input type: '{dominant}' ({count} times)")
+        if weakest:
+            score = model.category_scores[weakest]
+            lines.append(f"Lowest self-assessed category: '{weakest}' (avg score {score:.2f})")
+        if gaps:
+            lines.append(f"Detected capability gap: {gaps[-1]}")
+        lines.append(f"Confidence level: {model.confidence_level:.0%}")
+        return " | ".join(lines)
 
     def _save(self, model: SelfModel) -> None:
         self._current = model
