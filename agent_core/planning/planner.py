@@ -46,7 +46,7 @@ _IDENTITY_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 _INTROSPECTION_PATTERNS = re.compile(
-    r"(your goals?|your motivation|your memory|your personality|your limit"
+    r"(your (current |active |recent )?goals?|your motivation|your memory|your personality|your limit"
     r"|what do you (know|remember|feel|think about yourself)"
     r"|show (me )?(your|self|model|state)"
     r"|introspect|how (confident|sure) are you)",
